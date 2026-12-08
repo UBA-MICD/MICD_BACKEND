@@ -8,6 +8,8 @@ import path from "path";
 import axios from "axios";
 import FormData from "form-data";
 import { getAuthHeader } from "../helpers/auth";
+import { pool } from "../../src/db/pool";
+import { backfillInstanceMetadata } from "../../src/modules/upload/backfill.service";
 
 const BASE_URL = process.env.BACKEND_URL ?? "http://localhost:3000";
 const SAMPLE_DCM = path.resolve(
@@ -188,6 +190,56 @@ describe("POST /api/v1/studies/upload", () => {
     );
   });
 
+  it("backfill restores integer columns left NULL by the old parser", async () => {
+    if (!backendAvailable || !forcedStudy) return;
+    let dbReachable = true;
+    await pool.query("SELECT 1").catch(() => (dbReachable = false));
+    if (!dbReachable) return; // DB only reachable from the dockerized runner
+
+    const id = forcedStudy.orthanc_instance_id;
+    const read = async () =>
+      (
+        await pool.query(
+          `SELECT instance_number, rows_count, cols_count
+             FROM studies WHERE orthanc_instance_id = $1`,
+          [id],
+        )
+      ).rows[0];
+
+    // Simulate a row stored before the fix; keep a value present to prove
+    // the backfill never overwrites one (COALESCE).
+    await pool.query(
+      `UPDATE studies SET instance_number = NULL, rows_count = NULL,
+              cols_count = 999
+        WHERE orthanc_instance_id = $1`,
+      [id],
+    );
+
+    const dry = await backfillInstanceMetadata({ dryRun: true });
+    expect(dry.updated).toBeGreaterThanOrEqual(1);
+    expect(await read()).toEqual({
+      instance_number: null,
+      rows_count: null,
+      cols_count: 999,
+    });
+
+    await backfillInstanceMetadata({ dryRun: false });
+    expect(await read()).toEqual({
+      instance_number: 5,
+      rows_count: 512,
+      cols_count: 999,
+    });
+
+    // Idempotent: a second run leaves the row as it is.
+    await backfillInstanceMetadata({ dryRun: false });
+    expect(await read()).toMatchObject({ instance_number: 5, rows_count: 512 });
+
+    await pool.query(
+      "UPDATE studies SET cols_count = 512 WHERE orthanc_instance_id = $1",
+      [id],
+    );
+  });
+
   it("GET /api/v1/studies returns paginated response with uploaded study", async () => {
     if (!backendAvailable) return;
     const { data } = await axios.get(`${BASE_URL}/api/v1/studies`, { headers: authHeader });
@@ -268,4 +320,8 @@ describe("POST /api/v1/studies/upload — classification", () => {
     expect(s.classification_id).toBeNull();
     expect(s.classification_key).toBeNull();
   });
+});
+
+afterAll(async () => {
+  await pool.end().catch(() => {});
 });
