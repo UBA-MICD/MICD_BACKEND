@@ -72,9 +72,9 @@ const TAGS = {
   '0008,0020': { Value: '20240601' },
   '0008,1030': { Value: 'Chest CT' },
   '0008,0060': { Value: 'CT' },
-  '0020,0013': { Value: [1] },
-  '0028,0010': { Value: [512] },
-  '0028,0011': { Value: [512] },
+  '0020,0013': { Name: 'InstanceNumber', Type: 'String', Value: '3' },
+  '0028,0010': { Name: 'Rows', Type: 'String', Value: '512' },
+  '0028,0011': { Name: 'Columns', Type: 'String', Value: '256' },
 }
 
 const IMPORT_OPTS = {
@@ -120,6 +120,18 @@ describe('importFromZenodo', () => {
     expect(result.results[0].status).toBe('imported')
     expect(result.results[0].orthancStudyId).toBe('study-xyz')
     expect(result.results[0].sopInstanceUid).toBe('sop-uid-123')
+  })
+
+  it('persists InstanceNumber/Rows/Cols parsed from Orthanc string Values', async () => {
+    setupHappyPath()
+    await importFromZenodo(IMPORT_OPTS)
+
+    const insert = poolQuery.mock.calls.find(
+      ([sql]) => typeof sql === 'string' && sql.includes('INSERT INTO studies'),
+    )
+    expect(insert).toBeDefined()
+    // $10..$12 = instance_number, rows_count, cols_count
+    expect(insert![1].slice(9, 12)).toEqual([3, 512, 256])
   })
 
   it('sets largeSizeWarning=true when total file size > 10 GB', async () => {

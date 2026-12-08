@@ -8,6 +8,7 @@ import {
 } from "../../shared/phi-verification";
 import * as repo from "./upload.repository";
 import { pathologyExists } from "../pathologies/pathologies.service";
+import { extractDicomInt } from "../../shared/dicom-tags";
 
 // Same ceiling multer enforces while streaming (see upload.middleware.ts);
 // re-checked here as defense in depth for callers that bypass the middleware.
@@ -25,11 +26,6 @@ function normalizeText(value: unknown): string {
 
 function extractTag(tags: Record<string, any>, tag: string): string {
   return normalizeText(tags[tag]?.Value ?? "");
-}
-
-function extractInt(tags: Record<string, any>, tag: string): number | null {
-  const v = tags[tag]?.Value?.[0];
-  return typeof v === "number" ? v : null;
 }
 
 export interface UploadResult {
@@ -143,11 +139,11 @@ async function storeInstance(
   const studyDesc = extractTag(tags, "0008,1030");
   const rawModality = extractTag(tags, "0008,0060").toUpperCase();
   const modality = rawModality || "OTHER";
-  const instanceNumber = extractInt(tags, "0020,0013");
-  const rows = extractInt(tags, "0028,0010");
-  const cols = extractInt(tags, "0028,0011");
+  const instanceNumber = extractDicomInt(tags, "0020,0013");
+  const rows = extractDicomInt(tags, "0028,0010");
+  const cols = extractDicomInt(tags, "0028,0011");
   const seriesDescription = extractTag(tags, "0008,103e"); // Series Description
-  const numberOfImages = extractInt(tags, "0020,1208"); // Number of Study Related Images
+  const numberOfImages = extractDicomInt(tags, "0020,1208"); // Number of Study Related Images
 
   // Verify rather than trust: this is what may later set anonymized_at.
   const verification = verifyInstanceTags(tags);

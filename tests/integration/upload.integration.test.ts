@@ -29,6 +29,9 @@ function makeInvalidFile(): Buffer {
 
 let backendAvailable = false;
 let authHeader: { Authorization: string } = { Authorization: "" };
+/** Row returned by the force=true upload, reused to avoid another delete/re-insert. */
+let forcedStudy: { orthanc_study_id: string; orthanc_instance_id: string } | null =
+  null;
 
 beforeAll(async () => {
   try {
@@ -160,6 +163,29 @@ describe("POST /api/v1/studies/upload", () => {
       { headers: { ...form.getHeaders(), ...authHeader } },
     );
     expect(res.status).toBe(201);
+    forcedStudy = res.data.study;
+    // Orthanc returns IS/US tags as strings ("5", "512"); they must still be
+    // persisted as integers — the viewer orders slices by instance_number.
+    expect(res.data.study.instance_number).toBe(5);
+    expect(res.data.study.rows_count).toBe(512);
+    expect(res.data.study.cols_count).toBe(512);
+  });
+
+  it("GET instances lists the uploaded slice with its InstanceNumber", async () => {
+    if (!backendAvailable || !forcedStudy) return;
+
+    const { data } = await axios.get(
+      `${BASE_URL}/api/v1/studies/${forcedStudy.orthanc_study_id}/instances`,
+      { headers: authHeader },
+    );
+    expect(data.instances).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          instanceId: forcedStudy.orthanc_instance_id,
+          instanceNumber: 5,
+        }),
+      ]),
+    );
   });
 
   it("GET /api/v1/studies returns paginated response with uploaded study", async () => {
