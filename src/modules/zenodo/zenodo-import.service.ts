@@ -6,6 +6,7 @@ import { AUDIT_ACTIONS } from "../../shared/audit";
 import { throttle } from "./zenodo-rate-limit.service";
 import * as unzipper from "unzipper";
 import * as path from "path";
+import { extractDicomInt } from "../../shared/dicom-tags";
 
 const TEN_GB = 10 * 1024 * 1024 * 1024;
 const MAX_UNCOMPRESSED = 2 * 1024 * 1024 * 1024; // 2 GB safety limit
@@ -84,11 +85,6 @@ function normalizeText(value: unknown): string {
 
 function extractTag(tags: Record<string, any>, tag: string): string {
   return normalizeText(tags[tag]?.Value ?? "");
-}
-
-function extractInt(tags: Record<string, any>, tag: string): number | null {
-  const v = tags[tag]?.Value?.[0];
-  return typeof v === "number" ? v : null;
 }
 
 async function sleep(ms: number): Promise<void> {
@@ -203,9 +199,9 @@ async function importSingleFile(
   const studyDate = extractTag(tags, "0008,0020");
   const studyDesc = extractTag(tags, "0008,1030");
   const modality = extractTag(tags, "0008,0060").toUpperCase() || "OTHER";
-  const instanceNumber = extractInt(tags, "0020,0013");
-  const rows = extractInt(tags, "0028,0010");
-  const cols = extractInt(tags, "0028,0011");
+  const instanceNumber = extractDicomInt(tags, "0020,0013");
+  const rows = extractDicomInt(tags, "0028,0010");
+  const cols = extractDicomInt(tags, "0028,0011");
   console.log(`[zenodo-import] Tags extracted — sopUid=${sopInstanceUid} patient=${patientName} modality=${modality}`);
 
   if (alreadyStored) {
@@ -407,9 +403,9 @@ async function importZipFile(
       const studyDate = extractTag(tags, "0008,0020");
       const studyDesc = extractTag(tags, "0008,1030");
       const modality = extractTag(tags, "0008,0060").toUpperCase() || "OTHER";
-      const instanceNumber = extractInt(tags, "0020,0013");
-      const rows = extractInt(tags, "0028,0010");
-      const cols = extractInt(tags, "0028,0011");
+      const instanceNumber = extractDicomInt(tags, "0020,0013");
+      const rows = extractDicomInt(tags, "0028,0010");
+      const cols = extractDicomInt(tags, "0028,0011");
 
       if (alreadyStored) {
         const { rows: existing } = await pool.query<{ orthanc_study_id: string }>(

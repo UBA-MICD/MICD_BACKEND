@@ -1,4 +1,4 @@
-.PHONY: help install hooks up down build logs ps restart check test test-integration-docker pre-commit clean clean-data clean-python generate-fake-data test-python seed
+.PHONY: help install hooks up down build logs ps restart check test test-integration-docker pre-commit clean clean-data clean-python generate-fake-data test-python seed backfill-instance-metadata-dry backfill-instance-metadata
 
 # ── Default ───────────────────────────────────────────────────────────────────
 help:
@@ -19,6 +19,8 @@ help:
 	@echo "  make check       Verify all services are running correctly"
 	@echo "  make generate-fake-data  Generate synthetic and volumetric DICOM files for testing"
 	@echo "  make seed        Wait for backend and seed all staging DICOM data"
+	@echo "  make backfill-instance-metadata-dry  Report which rows the instance-metadata backfill would fix (no writes)"
+	@echo "  make backfill-instance-metadata      Fill NULL instance_number/rows/cols from Orthanc (see docs/backfill-instance-metadata.md)"
 	@echo "  make clean-data  Remove generated synthetic DICOM data"
 	@echo "  make clean-python Remove Python cache and pyc files"
 	@echo "  make clean       Remove containers, volumes, images, synthetic data and Python caches"
@@ -85,6 +87,13 @@ generate-fake-data:
 
 seed:
 	docker compose --profile seed run --rm micd-seeder
+
+# One-off repair of rows stored with NULL instance_number/rows/cols (see docs/backfill-instance-metadata.md)
+backfill-instance-metadata-dry:
+	docker exec micd-backend node dist/cli/backfill-instance-metadata.js --dry-run
+
+backfill-instance-metadata:
+	docker exec micd-backend node dist/cli/backfill-instance-metadata.js
 
 pre-commit:
 	@if command -v pre-commit >/dev/null 2>&1; then \

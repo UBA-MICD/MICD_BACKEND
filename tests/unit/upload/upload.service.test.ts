@@ -49,18 +49,27 @@ const ORTHANC_ALREADY_STORED_RESPONSE = {
   Status: "AlreadyStored",
 };
 
-/** Non-identifying tags common to every fixture. */
+/**
+ * Non-identifying tags common to every fixture, in the exact shape Orthanc's
+ * `GET /instances/{id}/tags` returns: every `Value` is a string, numeric VRs
+ * (IS/US) included. A `[1]`-style DICOMweb array here once hid a bug where
+ * InstanceNumber/Rows/Cols were silently stored as NULL.
+ */
 const BASE_TAGS = {
   "0008,0018": { Value: "1.2.3.4.5" }, // SOP Instance UID
   "0020,000d": { Value: "1.2.3.study" }, // Study Instance UID
   "0008,0020": { Value: "20240101" }, // Study Date
   "0008,1030": { Value: "Chest CT" }, // Study Description
   "0008,0060": { Value: "CT" }, // Modality (not risky)
-  "0020,0013": { Value: [1] }, // Instance Number
-  "0028,0010": { Value: [512] }, // Rows
-  "0028,0011": { Value: [512] }, // Cols
+  "0020,0013": { Name: "InstanceNumber", Type: "String", Value: "7" }, // Instance Number
+  "0028,0010": { Name: "Rows", Type: "String", Value: "512" }, // Rows
+  "0028,0011": { Name: "Columns", Type: "String", Value: "256" }, // Cols
   "0008,103e": { Value: "Axial Brain" }, // Series Description (TK-12)
-  "0020,1208": { Value: [200] }, // Number of Study Related Images (TK-12)
+  "0020,1208": {
+    Name: "NumberOfStudyRelatedInstances",
+    Type: "String",
+    Value: "200",
+  }, // Number of Study Related Instances (TK-12)
 };
 
 /** What the project anonymizer produces: blanked name, hashed id, attestation. */
@@ -191,6 +200,28 @@ describe("uploadDicom — metadata extraction and persistence", () => {
     expect(result.orthanc).toEqual(ORTHANC_SUCCESS_RESPONSE);
     expect(result.verification).toEqual({ needsReview: false, findings: [] });
     expect(orthancClient.deleteInstance).not.toHaveBeenCalled();
+  });
+
+  it("parses InstanceNumber/Rows/Cols from Orthanc's string Values", async () => {
+    await uploadDicom(SMALL_FILE, false);
+
+    expect(mockRepo.upsertStudy).toHaveBeenCalledWith(
+      expect.objectContaining({ instanceNumber: 7, rows: 512, cols: 256 }),
+    );
+  });
+
+  it("stores null (not NaN) for absent or non-numeric integer tags", async () => {
+    const tags = { ...ANONYMIZED_TAGS } as any;
+    delete tags["0020,0013"];
+    tags["0028,0010"] = { Name: "Rows", Type: "String", Value: "" };
+    tags["0028,0011"] = { Name: "Columns", Type: "String", Value: "abc" };
+    orthancClient.getInstanceTags.mockResolvedValue({ data: tags });
+
+    await uploadDicom(SMALL_FILE, false);
+
+    expect(mockRepo.upsertStudy).toHaveBeenCalledWith(
+      expect.objectContaining({ instanceNumber: null, rows: null, cols: null }),
+    );
   });
 
   it("falls back to modality 'OTHER' when the DICOM tag is absent", async () => {

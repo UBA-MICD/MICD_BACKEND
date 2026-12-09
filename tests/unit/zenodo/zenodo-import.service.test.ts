@@ -72,9 +72,9 @@ const TAGS = {
   '0008,0020': { Value: '20240601' },
   '0008,1030': { Value: 'Chest CT' },
   '0008,0060': { Value: 'CT' },
-  '0020,0013': { Value: [1] },
-  '0028,0010': { Value: [512] },
-  '0028,0011': { Value: [512] },
+  '0020,0013': { Name: 'InstanceNumber', Type: 'String', Value: '3' },
+  '0028,0010': { Name: 'Rows', Type: 'String', Value: '512' },
+  '0028,0011': { Name: 'Columns', Type: 'String', Value: '256' },
 }
 
 const IMPORT_OPTS = {
@@ -109,6 +109,22 @@ function setupHappyPath() {
 
 beforeEach(() => jest.clearAllMocks())
 
+/** Map each INSERT column to its bound param, derived from the SQL's column and VALUES lists. */
+function paramsByColumn(sql: string, params: unknown[]): Record<string, unknown> {
+  const flat = sql.replace(/NOW\(\)/g, 'NOW')
+  const m = /INSERT INTO studies\s*\(([^)]*)\)\s*VALUES\s*\(([^)]*)\)/.exec(flat)
+  if (!m) throw new Error('cannot parse INSERT column/VALUES lists')
+  const cols = m[1].split(',').map((c) => c.trim())
+  const vals = m[2].split(',').map((v) => v.trim())
+  expect(vals).toHaveLength(cols.length)
+  const out: Record<string, unknown> = {}
+  cols.forEach((col, i) => {
+    const ref = /^\$(\d+)$/.exec(vals[i])
+    if (ref) out[col] = params[Number(ref[1]) - 1]
+  })
+  return out
+}
+
 describe('importFromZenodo', () => {
   it('imports a .dcm file successfully and returns imported=1', async () => {
     setupHappyPath()
@@ -120,6 +136,22 @@ describe('importFromZenodo', () => {
     expect(result.results[0].status).toBe('imported')
     expect(result.results[0].orthancStudyId).toBe('study-xyz')
     expect(result.results[0].sopInstanceUid).toBe('sop-uid-123')
+  })
+
+  it('persists InstanceNumber/Rows/Cols parsed from Orthanc string Values', async () => {
+    setupHappyPath()
+    await importFromZenodo(IMPORT_OPTS)
+
+    const insert = poolQuery.mock.calls.find(
+      ([sql]) => typeof sql === 'string' && sql.includes('INSERT INTO studies'),
+    )
+    expect(insert).toBeDefined()
+    const [sql, params] = insert as [string, unknown[]]
+    expect(paramsByColumn(sql, params)).toMatchObject({
+      instance_number: 3,
+      rows_count: 512,
+      cols_count: 256,
+    })
   })
 
   it('sets largeSizeWarning=true when total file size > 10 GB', async () => {
