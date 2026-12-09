@@ -206,38 +206,40 @@ describe("POST /api/v1/studies/upload", () => {
         )
       ).rows[0];
 
-    // Simulate a row stored before the fix; keep a value present to prove
-    // the backfill never overwrites one (COALESCE).
-    await pool.query(
-      `UPDATE studies SET instance_number = NULL, rows_count = NULL,
-              cols_count = 999
-        WHERE orthanc_instance_id = $1`,
-      [id],
-    );
+    try {
+      // Simulate a row stored before the fix; keep a value present to prove
+      // the backfill never overwrites one (COALESCE).
+      await pool.query(
+        `UPDATE studies SET instance_number = NULL, rows_count = NULL,
+                cols_count = 999
+          WHERE orthanc_instance_id = $1`,
+        [id],
+      );
 
-    const dry = await backfillInstanceMetadata({ dryRun: true });
-    expect(dry.updated).toBeGreaterThanOrEqual(1);
-    expect(await read()).toEqual({
-      instance_number: null,
-      rows_count: null,
-      cols_count: 999,
-    });
+      const dry = await backfillInstanceMetadata({ dryRun: true });
+      expect(dry.updated).toBeGreaterThanOrEqual(1);
+      expect(await read()).toEqual({
+        instance_number: null,
+        rows_count: null,
+        cols_count: 999,
+      });
 
-    await backfillInstanceMetadata({ dryRun: false });
-    expect(await read()).toEqual({
-      instance_number: 5,
-      rows_count: 512,
-      cols_count: 999,
-    });
+      await backfillInstanceMetadata({ dryRun: false });
+      expect(await read()).toEqual({
+        instance_number: 5,
+        rows_count: 512,
+        cols_count: 999,
+      });
 
-    // Idempotent: a second run leaves the row as it is.
-    await backfillInstanceMetadata({ dryRun: false });
-    expect(await read()).toMatchObject({ instance_number: 5, rows_count: 512 });
-
-    await pool.query(
-      "UPDATE studies SET cols_count = 512 WHERE orthanc_instance_id = $1",
-      [id],
-    );
+      // Idempotent: a second run leaves the row as it is.
+      await backfillInstanceMetadata({ dryRun: false });
+      expect(await read()).toMatchObject({ instance_number: 5, rows_count: 512 });
+    } finally {
+      await pool.query(
+        "UPDATE studies SET cols_count = 512 WHERE orthanc_instance_id = $1",
+        [id],
+      );
+    }
   });
 
   it("GET /api/v1/studies returns paginated response with uploaded study", async () => {
