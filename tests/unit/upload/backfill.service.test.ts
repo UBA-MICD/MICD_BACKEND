@@ -71,6 +71,7 @@ describe("backfillInstanceMetadata", () => {
       scanned: 2,
       updated: 2,
       unchanged: 0,
+      missing: 0,
       failed: 0,
     });
     expect(mockRepo.fillIntMetadata).toHaveBeenCalledWith(1, {
@@ -116,17 +117,16 @@ describe("backfillInstanceMetadata", () => {
   });
 
   it("counts a row as unchanged when Orthanc lacks the missing tags too", async () => {
-    // Only number_of_images is NULL, and Orthanc does not have it either.
+    // cols_count is NULL, and Orthanc does not have it either.
     serveRows([
       {
         ...nullRow(1),
         instance_number: 3,
         rows_count: 256,
-        cols_count: 256,
       },
     ]);
     const tags: any = orthancTags(3);
-    delete tags["0020,1208"];
+    delete tags["0028,0011"];
     orthancClient.getInstanceTags.mockResolvedValue({ data: tags });
 
     const report = await backfillInstanceMetadata({ dryRun: false });
@@ -135,7 +135,7 @@ describe("backfillInstanceMetadata", () => {
     expect(mockRepo.fillIntMetadata).not.toHaveBeenCalled();
   });
 
-  it("keeps going when one instance is gone from Orthanc", async () => {
+  it("counts a 404 as missing (orphan), not failed, and keeps going", async () => {
     serveRows([nullRow(1), nullRow(2)]);
     orthancClient.getInstanceTags
       .mockRejectedValueOnce(
@@ -146,9 +146,53 @@ describe("backfillInstanceMetadata", () => {
 
     const report = await backfillInstanceMetadata({ dryRun: false, log });
 
-    expect(report).toMatchObject({ scanned: 2, updated: 1, failed: 1 });
+    expect(report).toMatchObject({
+      scanned: 2,
+      updated: 1,
+      missing: 1,
+      failed: 0,
+    });
     expect(mockRepo.fillIntMetadata).toHaveBeenCalledTimes(1);
     expect(log).toHaveBeenCalledWith(expect.stringContaining("HTTP 404"));
+  });
+
+  it("counts non-404 errors as failed", async () => {
+    serveRows([nullRow(1)]);
+    orthancClient.getInstanceTags.mockRejectedValue(
+      Object.assign(new Error("boom"), { response: { status: 500 } }),
+    );
+
+    const report = await backfillInstanceMetadata({ dryRun: false });
+
+    expect(report).toMatchObject({ scanned: 1, missing: 0, failed: 1 });
+  });
+
+  it("aborts after N consecutive non-404 failures", async () => {
+    serveRows([1, 2, 3, 4, 5, 6].map(nullRow));
+    orthancClient.getInstanceTags.mockRejectedValue(new Error("ECONNREFUSED"));
+
+    await expect(
+      backfillInstanceMetadata({ dryRun: false, maxConsecutiveFailures: 3 }),
+    ).rejects.toThrow(/3 consecutive Orthanc failures/);
+    expect(orthancClient.getInstanceTags).toHaveBeenCalledTimes(3);
+  });
+
+  it("a success (or a 404) resets the consecutive-failure counter", async () => {
+    serveRows([1, 2, 3, 4, 5].map(nullRow));
+    const err = () => new Error("timeout");
+    orthancClient.getInstanceTags
+      .mockRejectedValueOnce(err())
+      .mockRejectedValueOnce(err())
+      .mockResolvedValueOnce({ data: orthancTags(3) })
+      .mockRejectedValueOnce(err())
+      .mockRejectedValueOnce(err());
+
+    const report = await backfillInstanceMetadata({
+      dryRun: false,
+      maxConsecutiveFailures: 3,
+    });
+
+    expect(report).toMatchObject({ scanned: 5, updated: 1, failed: 4 });
   });
 
   it("does nothing when no row is missing metadata", async () => {

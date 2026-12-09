@@ -117,8 +117,11 @@ export interface IntMetadataRow {
 }
 
 /**
- * One keyset-paginated page of rows with at least one integer column NULL,
- * ordered by id. Pass the last id seen as `afterId` to get the next page.
+ * One keyset-paginated page of rows with instance_number, rows_count or
+ * cols_count NULL, ordered by id. number_of_images is deliberately not a
+ * selection criterion: tag 0020,1208 is study-level and usually absent per
+ * instance (and Zenodo imports never write it), so those rows would be
+ * re-scanned against Orthanc on every run forever. Pass the last id seen as `afterId` to get the next page.
  */
 export async function findRowsMissingIntMetadata(
   afterId: number,
@@ -130,7 +133,7 @@ export async function findRowsMissingIntMetadata(
        FROM studies
       WHERE id > $1
         AND (instance_number IS NULL OR rows_count IS NULL
-             OR cols_count IS NULL OR number_of_images IS NULL)
+             OR cols_count IS NULL)
       ORDER BY id
       LIMIT $2`,
     [afterId, limit],

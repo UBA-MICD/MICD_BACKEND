@@ -5,7 +5,9 @@
  *   node dist/cli/backfill-instance-metadata.js --dry-run   # report only
  *   node dist/cli/backfill-instance-metadata.js             # write
  *
- * Prints a JSON report on stdout; exits non-zero if any row failed.
+ * Prints a JSON report on stdout; exit 1 if any row failed (HTTP 404 orphans are
+ * reported as `missing` and do not count), exit 2 if aborted (e.g. Orthanc down).
+ * With --dry-run, `updated` means "would be updated".
  */
 import { pool } from "../db/pool";
 import { backfillInstanceMetadata } from "../modules/upload/backfill.service";
