@@ -66,10 +66,10 @@ const BASE_TAGS = {
   "0028,0011": { Name: "Columns", Type: "String", Value: "256" }, // Cols
   "0008,103e": { Value: "Axial Brain" }, // Series Description (TK-12)
   "0020,1208": {
-    Name: "NumberOfStudyRelatedImages",
+    Name: "NumberOfStudyRelatedInstances",
     Type: "String",
     Value: "200",
-  }, // Number of Study Related Images (TK-12)
+  }, // Number of Study Related Instances (TK-12)
 };
 
 /** What the project anonymizer produces: blanked name, hashed id, attestation. */

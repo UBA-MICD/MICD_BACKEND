@@ -109,6 +109,22 @@ function setupHappyPath() {
 
 beforeEach(() => jest.clearAllMocks())
 
+/** Map each INSERT column to its bound param, derived from the SQL's column and VALUES lists. */
+function paramsByColumn(sql: string, params: unknown[]): Record<string, unknown> {
+  const flat = sql.replace(/NOW\(\)/g, 'NOW')
+  const m = /INSERT INTO studies\s*\(([^)]*)\)\s*VALUES\s*\(([^)]*)\)/.exec(flat)
+  if (!m) throw new Error('cannot parse INSERT column/VALUES lists')
+  const cols = m[1].split(',').map((c) => c.trim())
+  const vals = m[2].split(',').map((v) => v.trim())
+  expect(vals).toHaveLength(cols.length)
+  const out: Record<string, unknown> = {}
+  cols.forEach((col, i) => {
+    const ref = /^\$(\d+)$/.exec(vals[i])
+    if (ref) out[col] = params[Number(ref[1]) - 1]
+  })
+  return out
+}
+
 describe('importFromZenodo', () => {
   it('imports a .dcm file successfully and returns imported=1', async () => {
     setupHappyPath()
@@ -130,8 +146,12 @@ describe('importFromZenodo', () => {
       ([sql]) => typeof sql === 'string' && sql.includes('INSERT INTO studies'),
     )
     expect(insert).toBeDefined()
-    // $10..$12 = instance_number, rows_count, cols_count
-    expect(insert![1].slice(9, 12)).toEqual([3, 512, 256])
+    const [sql, params] = insert as [string, unknown[]]
+    expect(paramsByColumn(sql, params)).toMatchObject({
+      instance_number: 3,
+      rows_count: 512,
+      cols_count: 256,
+    })
   })
 
   it('sets largeSizeWarning=true when total file size > 10 GB', async () => {
