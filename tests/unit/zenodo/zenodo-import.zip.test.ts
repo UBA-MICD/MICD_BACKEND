@@ -42,9 +42,9 @@ const TAGS = {
   "0008,0020": { Value: "20240601" },
   "0008,1030": { Value: "Chest CT" },
   "0008,0060": { Value: "CT" },
-  "0020,0013": { Value: [1] },
-  "0028,0010": { Value: [512] },
-  "0028,0011": { Value: [512] },
+  "0020,0013": { Name: "InstanceNumber", Type: "String", Value: "1" },
+  "0028,0010": { Name: "Rows", Type: "String", Value: "512" },
+  "0028,0011": { Name: "Columns", Type: "String", Value: "512" },
 };
 
 const ZIP_OPTS = {

@@ -8,6 +8,8 @@ import path from "path";
 import axios from "axios";
 import FormData from "form-data";
 import { getAuthHeader } from "../helpers/auth";
+import { pool } from "../../src/db/pool";
+import { backfillInstanceMetadata } from "../../src/modules/upload/backfill.service";
 
 const BASE_URL = process.env.BACKEND_URL ?? "http://localhost:3000";
 const SAMPLE_DCM = path.resolve(
@@ -29,6 +31,9 @@ function makeInvalidFile(): Buffer {
 
 let backendAvailable = false;
 let authHeader: { Authorization: string } = { Authorization: "" };
+/** Row returned by the force=true upload, reused to avoid another delete/re-insert. */
+let forcedStudy: { orthanc_study_id: string; orthanc_instance_id: string } | null =
+  null;
 
 beforeAll(async () => {
   try {
@@ -160,6 +165,81 @@ describe("POST /api/v1/studies/upload", () => {
       { headers: { ...form.getHeaders(), ...authHeader } },
     );
     expect(res.status).toBe(201);
+    forcedStudy = res.data.study;
+    // Orthanc returns IS/US tags as strings ("5", "512"); they must still be
+    // persisted as integers — the viewer orders slices by instance_number.
+    expect(res.data.study.instance_number).toBe(5);
+    expect(res.data.study.rows_count).toBe(512);
+    expect(res.data.study.cols_count).toBe(512);
+  });
+
+  it("GET instances lists the uploaded slice with its InstanceNumber", async () => {
+    if (!backendAvailable || !forcedStudy) return;
+
+    const { data } = await axios.get(
+      `${BASE_URL}/api/v1/studies/${forcedStudy.orthanc_study_id}/instances`,
+      { headers: authHeader },
+    );
+    expect(data.instances).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          instanceId: forcedStudy.orthanc_instance_id,
+          instanceNumber: 5,
+        }),
+      ]),
+    );
+  });
+
+  it("backfill restores integer columns left NULL by the old parser", async () => {
+    if (!backendAvailable || !forcedStudy) return;
+    let dbReachable = true;
+    await pool.query("SELECT 1").catch(() => (dbReachable = false));
+    if (!dbReachable) return; // DB only reachable from the dockerized runner
+
+    const id = forcedStudy.orthanc_instance_id;
+    const read = async () =>
+      (
+        await pool.query(
+          `SELECT instance_number, rows_count, cols_count
+             FROM studies WHERE orthanc_instance_id = $1`,
+          [id],
+        )
+      ).rows[0];
+
+    try {
+      // Simulate a row stored before the fix; keep a value present to prove
+      // the backfill never overwrites one (COALESCE).
+      await pool.query(
+        `UPDATE studies SET instance_number = NULL, rows_count = NULL,
+                cols_count = 999
+          WHERE orthanc_instance_id = $1`,
+        [id],
+      );
+
+      const dry = await backfillInstanceMetadata({ dryRun: true });
+      expect(dry.updated).toBeGreaterThanOrEqual(1);
+      expect(await read()).toEqual({
+        instance_number: null,
+        rows_count: null,
+        cols_count: 999,
+      });
+
+      await backfillInstanceMetadata({ dryRun: false });
+      expect(await read()).toEqual({
+        instance_number: 5,
+        rows_count: 512,
+        cols_count: 999,
+      });
+
+      // Idempotent: a second run leaves the row as it is.
+      await backfillInstanceMetadata({ dryRun: false });
+      expect(await read()).toMatchObject({ instance_number: 5, rows_count: 512 });
+    } finally {
+      await pool.query(
+        "UPDATE studies SET cols_count = 512 WHERE orthanc_instance_id = $1",
+        [id],
+      );
+    }
   });
 
   it("GET /api/v1/studies returns paginated response with uploaded study", async () => {
@@ -242,4 +322,8 @@ describe("POST /api/v1/studies/upload — classification", () => {
     expect(s.classification_id).toBeNull();
     expect(s.classification_key).toBeNull();
   });
+});
+
+afterAll(async () => {
+  await pool.end().catch(() => {});
 });
